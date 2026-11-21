@@ -24,7 +24,7 @@ final class OverlayPanel: NSPanel {
             defer: false
         )
         level = .statusBar
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        collectionBehavior = Self.spaceBehavior
         isFloatingPanel = true
         hidesOnDeactivate = false
         backgroundColor = .clear
@@ -33,6 +33,21 @@ final class OverlayPanel: NSPanel {
         isReleasedWhenClosed = false
         animationBehavior = .none
     }
+
+    /// Follow the user to whichever Space is active, instead of living on all of
+    /// them.
+    ///
+    /// `.canJoinAllSpaces` was the old setting and it is what left the bar on a
+    /// desktop Space while a full-screen app was in front: measured on 21/11 as
+    /// three ⌘⌥V in seven seconds, each logging `show` with cards, and the bar
+    /// sitting on "Mesa 1" when the user went looking. A window "on every Space"
+    /// is still placed by the window server, and with three displays and several
+    /// full-screen Spaces it did not always pick the one being looked at.
+    /// `.moveToActiveSpace` makes each `orderFront` carry the panel to the
+    /// active Space; `.auxiliary` + `.fullScreenAuxiliary` let it sit over a
+    /// full-screen app. Same recipe Maccy uses for the same kind of panel.
+    static let spaceBehavior: NSWindow.CollectionBehavior =
+        [.moveToActiveSpace, .auxiliary, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
     // Borderless panels refuse key status unless we say otherwise.
     override var canBecomeKey: Bool { true }

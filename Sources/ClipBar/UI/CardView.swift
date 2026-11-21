@@ -75,6 +75,8 @@ struct CardView: View {
                 Text(headline)
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(2)
+                    // Long names get cut at two lines; hovering shows all of it.
+                    .help(headline)
                 Text(Self.relative.localizedString(for: item.createdAt, relativeTo: Date()))
                     .font(.system(size: 12))
                     .opacity(0.75)

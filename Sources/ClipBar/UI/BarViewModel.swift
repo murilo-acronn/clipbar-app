@@ -55,7 +55,7 @@ final class BarViewModel: ObservableObject {
     /// once here instead of once per keystroke. Search runs over the whole
     /// history on every character typed; folding hundreds of previews each time
     /// was the only part of it with a cost worth naming.
-    private var everything: [(item: ClipItem, haystack: String)] = []
+    private var everything: [(item: ClipItem, haystack: Haystack)] = []
     private let store: Store
     private let blobs: BlobStore?
     private var editingPinboardID: Int64?
@@ -100,13 +100,52 @@ final class BarViewModel: ObservableObject {
         refilter()
     }
 
+    // MARK: - Search matching
+
+    /// An item's searchable text, folded once per reload.
+    struct Haystack {
+        /// Name, contents, source app, link title and domain.
+        let text: String
+        /// The same with only letters and digits left, so "11987654321" finds
+        /// "(11) 98765-4321" and "12345678900" finds a CPF typed with dots.
+        let compact: String
+        /// Only the name given with ⌘R; a hit here ranks first.
+        let customTitle: String
+    }
+
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    static func compact(_ folded: String) -> String {
+        String(String.UnicodeScalarView(folded.unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
+    }
+
     /// Everything a search is allowed to match: the name the user gave the item,
     /// its contents, where it came from, and a link's own title and domain.
-    private static func haystack(for item: ClipItem) -> String {
-        [item.title ?? "", item.preview, item.sourceName ?? "",
-         item.linkTitle ?? "", item.linkDomain ?? ""]
-            .joined(separator: " ")
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+    static func haystack(for item: ClipItem) -> Haystack {
+        let text = fold([item.title ?? "", item.preview, item.sourceName ?? "",
+                         item.linkTitle ?? "", item.linkDomain ?? ""].joined(separator: " "))
+        return Haystack(text: text, compact: compact(text),
+                        customTitle: item.titleIsCustom ? fold(item.title ?? "") : "")
+    }
+
+    /// Any whitespace separates terms — a pasted query can carry tabs or
+    /// line breaks, and splitting on " " alone left those glued to a word.
+    static func terms(_ query: String) -> [String] {
+        fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    /// Every term must appear somewhere. A term that misses as typed gets a
+    /// second try with punctuation stripped from both sides: numbers are
+    /// written with dots, dashes and parentheses in one place and bare in the
+    /// other, and a stray dead-key accent ("´a") is not a letter either.
+    static func matches(_ terms: [String], _ haystack: Haystack) -> Bool {
+        terms.allSatisfy { term in
+            if haystack.text.contains(term) { return true }
+            let bare = compact(term)
+            return !bare.isEmpty && haystack.compact.contains(bare)
+        }
     }
 
     /// True while a search is showing results from outside the open pinboard.
@@ -126,7 +165,7 @@ final class BarViewModel: ObservableObject {
         // Indices describe the old `visible` array. Keeping them while a search
         // replaces that array could make a later delete act on different items.
         multiSelection = []
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty || !kindFilter.isEmpty else {
             visible = loaded
             selection = min(selection, max(visible.count - 1, 0))
@@ -145,13 +184,17 @@ final class BarViewModel: ObservableObject {
         // filing something away shouldn't hide it when you search for it.
         // Match on each whitespace-separated term so "contrato modelo" finds
         // an item titled "Contrato — modelo 2026".
-        let terms = query.split(separator: " ").map {
-            String($0).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
-        }
-        visible = everything.filter { entry in
+        let terms = Self.terms(query)
+        let hits = everything.filter { entry in
             guard kindFilter.isEmpty || kindFilter.contains(entry.item.kind) else { return false }
-            return terms.allSatisfy { entry.haystack.contains($0) }
-        }.map(\.item)
+            return Self.matches(terms, entry.haystack)
+        }
+        // Items whose own name matches come first, each group keeping recency
+        // order. Names are what the user searches by; without this a short
+        // query buried the named item under dozens of content hits.
+        let named = hits.filter { entry in terms.allSatisfy { entry.haystack.customTitle.contains($0) } }
+        let rest = hits.filter { entry in !terms.allSatisfy { entry.haystack.customTitle.contains($0) } }
+        visible = (named + rest).map(\.item)
         selection = min(selection, max(visible.count - 1, 0))
     }
 
@@ -359,28 +402,6 @@ final class BarViewModel: ObservableObject {
         for orphan in orphans { blobs?.delete(orphan) }
         if activePinboardID == id { activePinboardID = nil }
         reload()
-    }
-
-    /// Moves a dragged card to the insertion point reported by its target card.
-    @discardableResult
-    func reorder(itemID: Int64, insertionIndex: Int) -> Bool {
-        guard let pinboardID = activePinboardID, !isSearchingGlobally,
-              let source = visible.firstIndex(where: { $0.id == itemID })
-        else { return false }
-
-        var reordered = visible
-        let item = reordered.remove(at: source)
-        var destination = min(max(insertionIndex, 0), reordered.count)
-        if source < insertionIndex { destination = max(0, destination - 1) }
-        reordered.insert(item, at: destination)
-        let ids = reordered.compactMap(\.id)
-        guard ids.count == reordered.count,
-              (try? store.setItemOrder(ids, pinboardID: pinboardID)) != nil
-        else { return false }
-
-        reload()
-        selection = min(destination, max(visible.count - 1, 0))
-        return true
     }
 
     func cancelEditing() {

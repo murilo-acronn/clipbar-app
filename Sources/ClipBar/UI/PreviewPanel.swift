@@ -24,7 +24,7 @@ final class PreviewPanel: NSPanel {
             defer: false
         )
         level = .statusBar
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        collectionBehavior = OverlayPanel.spaceBehavior
         isFloatingPanel = true
         hidesOnDeactivate = false
         backgroundColor = .clear

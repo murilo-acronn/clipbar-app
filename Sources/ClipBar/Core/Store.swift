@@ -229,9 +229,9 @@ final class Store {
     @discardableResult
     func upsert(_ item: ClipItem) throws -> UpsertResult {
         if let existing = try id(forFingerprint: item.fingerprint, pinboardID: item.pinboardID) {
-            // A filed row keeps its date: within a pinboard, items that were
-            // never dragged share sort_index 0 and order by created_at, so a
-            // recopy used to yank the item to the top of its folder.
+            // A filed row keeps its creation date; the bump to last_used_at is
+            // what floats it up, in its folder as everywhere else — copying
+            // the same thing again is using it.
             try exec(
                 """
                 UPDATE items SET
@@ -303,15 +303,15 @@ final class Store {
     /// The set is already bounded by `historyLimit` plus what is filed.
     func items(pinboardID: Int64?) throws -> [ClipItem] {
         let filter = pinboardID == nil ? "1 = 1" : "pinboard_id = ?"
-        let order = pinboardID == nil
-            ? "MAX(created_at, IFNULL(last_used_at, created_at)) DESC"
-            : "sort_index ASC, created_at DESC"
 
+        // Pinboards order by last use too (21/11). Hand ordering by drag meant
+        // dragging the one used every day back to the front, over and over.
         return try query("""
             SELECT id, kind, title, preview, fingerprint, blob_path, byte_size, char_count,
                    source_bundle_id, source_name, created_at, last_used_at, pinboard_id,
                    title_is_custom, link_title, link_image_path, link_domain
-            FROM items WHERE \(filter) ORDER BY \(order)
+            FROM items WHERE \(filter)
+            ORDER BY MAX(created_at, IFNULL(last_used_at, created_at)) DESC
             """, bind: { stmt in
                 if let pinboardID { sqlite3_bind_int64(stmt, 1, pinboardID) }
             })
@@ -601,25 +601,6 @@ final class Store {
             try exec("COMMIT")
             Log.store.notice("deleted pinboard \(id, privacy: .public), \(itemIDs.count, privacy: .public) items moved to loose history")
             return orphans
-        } catch {
-            try? exec("ROLLBACK")
-            throw error
-        }
-    }
-
-    /// Rewrites the stable order after a drag. One transaction prevents a
-    /// partially ordered pinboard if any statement fails.
-    func setItemOrder(_ ids: [Int64], pinboardID: Int64) throws {
-        try exec("BEGIN IMMEDIATE")
-        do {
-            for (position, id) in ids.enumerated() {
-                try exec("UPDATE items SET sort_index = ? WHERE id = ? AND pinboard_id = ?") { stmt in
-                    sqlite3_bind_double(stmt, 1, Double(position))
-                    sqlite3_bind_int64(stmt, 2, id)
-                    sqlite3_bind_int64(stmt, 3, pinboardID)
-                }
-            }
-            try exec("COMMIT")
         } catch {
             try? exec("ROLLBACK")
             throw error

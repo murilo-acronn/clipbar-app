@@ -106,22 +106,16 @@ enum Diagnostics {
         let boards = try store.pinboards()
         let items = try store.allItems()
 
-        let terms = query.lowercased().split(separator: " ").map {
-            String($0).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
-        }
+        // Same matcher as the bar, or this tool debugs a search nobody runs.
+        let terms = BarViewModel.terms(query)
 
         print("Buscando \(terms) em \(items.count) itens\n")
         var hits = 0
 
         for item in items {
-            let title = item.title ?? ""
-            let inTitle = terms.allSatisfy {
-                title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).contains($0)
-            }
-            let inPreview = terms.allSatisfy {
-                item.preview.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).contains($0)
-            }
-            guard inTitle || inPreview else { continue }
+            let haystack = BarViewModel.haystack(for: item)
+            guard BarViewModel.matches(terms, haystack) else { continue }
+            let inTitle = terms.allSatisfy { BarViewModel.fold(item.title ?? "").contains($0) }
 
             hits += 1
             let board = boards.first { $0.id == item.pinboardID }?.name ?? "(histórico solto)"
@@ -197,11 +191,15 @@ enum Diagnostics {
 
         let first = try store.upsert(textItem("first", pinboardID: boardB)).id
         let second = try store.upsert(textItem("second", pinboardID: boardB)).id
-        try store.setItemOrder([second, first], pinboardID: boardB)
+        // Inside a pinboard the last one used comes first.
+        Thread.sleep(forTimeInterval: 0.01)
+        try store.touch(id: first)
         let ordered = try store.items(pinboardID: boardB).filter { $0.id == first || $0.id == second }
-        guard ordered.map(\.id) == [second, first] else {
-            throw SelfTestFailure.assertion("ordenação")
+        guard ordered.map(\.id) == [first, second] else {
+            throw SelfTestFailure.assertion("ordenação por último uso")
         }
+
+        try checkSearchMatching()
 
         let disposable = try store.createPinboard(name: "C", color: "#999999", sortIndex: 2)
         let preserved = try store.upsert(textItem("preserved", pinboardID: disposable)).id
@@ -220,6 +218,30 @@ enum Diagnostics {
         _ = try Store(url: root.appending(path: "test.sqlite"))
         guard !Crypto.allowsKeyCreation else {
             throw SelfTestFailure.assertion("banco com itens não pode autorizar chave nova")
+        }
+    }
+
+    private static func checkSearchMatching() throws {
+        func hits(_ query: String, _ text: String) -> Bool {
+            let item = ClipItem(
+                id: nil, kind: .text, title: nil, preview: text, fingerprint: "",
+                blobPath: nil, byteSize: 0, charCount: text.count,
+                sourceBundleID: nil, sourceName: nil,
+                createdAt: Date(), lastUsedAt: Date(), pinboardID: nil
+            )
+            return BarViewModel.matches(BarViewModel.terms(query), BarViewModel.haystack(for: item))
+        }
+        let cases: [(String, String, Bool)] = [
+            ("pix bruno", "Chave PIX do Bruno", true),
+            ("endereco", "Endereço de entrega", true),
+            ("11987654321", "tel (11) 98765-4321", true),
+            ("123.456.789-00", "cpf 12345678900", true),
+            ("conta\tcorrente", "conta  corrente", true),
+            ("´ação", "ação", true),
+            ("bruno boleto", "Chave PIX do Bruno", false),
+        ]
+        for (query, text, expected) in cases where hits(query, text) != expected {
+            throw SelfTestFailure.assertion("busca: \(query)")
         }
     }
 

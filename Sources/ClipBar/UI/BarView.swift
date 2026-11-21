@@ -321,12 +321,6 @@ struct BarView: View {
                                     }
                                 }
                                 .contextMenu { cardMenu(index: index) }
-                                .draggable(String(item.id ?? -1))
-                                .dropDestination(for: String.self) { values, location in
-                                    guard let raw = values.first, let draggedID = Int64(raw) else { return false }
-                                    let insertion = index + (location.x >= 118 ? 1 : 0)
-                                    return model.reorder(itemID: draggedID, insertionIndex: insertion)
-                                }
                         }
                     }
                     .padding(.horizontal, 2)

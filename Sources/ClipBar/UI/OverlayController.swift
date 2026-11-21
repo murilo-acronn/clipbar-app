@@ -124,8 +124,11 @@ final class OverlayController: NSObject, NSWindowDelegate {
     }
 
     func toggle() {
-        Log.overlay.notice("toggle — panel \(self.isVisible ? "visible, hiding" : "hidden, showing", privacy: .public)")
-        isVisible ? hide() : show()
+        // Visible on some *other* Space counts as hidden: the user can't see it,
+        // so the shortcut has to bring it here, not put it away.
+        let onScreen = isVisible && panel?.isOnActiveSpace == true
+        Log.overlay.notice("toggle — panel \(onScreen ? "visible, hiding" : "hidden, showing", privacy: .public)")
+        onScreen ? hide() : show()
     }
 
     func show() {
@@ -137,8 +140,12 @@ final class OverlayController: NSObject, NSWindowDelegate {
         model.selection = 0
         model.reload()
 
-        let frame = barFrame(on: Self.screenWithMouse())
+        let screen = Self.screenWithMouse()
+        let frame = barFrame(on: screen)
         let panel = self.panel ?? makePanel(frame: frame)
+        // `.moveToActiveSpace` only acts when the window is ordered *in*. A panel
+        // still up on another Space would stay there, so take it down first.
+        if panel.isVisible { panel.orderOut(nil) }
         panel.setFrame(frame, display: false)
 
         shownAt = Date()
@@ -159,6 +166,8 @@ final class OverlayController: NSObject, NSWindowDelegate {
         Log.overlay.notice("""
             show — previous app \(self.previousApp?.bundleIdentifier ?? "none", privacy: .public), \
             app active \(NSApp.isActive, privacy: .public), \
+            on active space \(panel.isOnActiveSpace, privacy: .public), \
+            screen \(NSScreen.screens.firstIndex(of: screen) ?? -1, privacy: .public)/\(NSScreen.screens.count, privacy: .public), \
             board \(self.model.activePinboardID.map(String.init) ?? "clipboard", privacy: .public), \
             filter \(self.model.kindFilter.count, privacy: .public), \
             \(self.model.visible.count, privacy: .public) cards, \
@@ -320,6 +329,9 @@ final class OverlayController: NSObject, NSWindowDelegate {
             return
         }
 
+        // Logged because this is the one dismissal that was silent: a bar that
+        // opened out of sight and closed itself here left no trace at all.
+        Log.overlay.notice("hide — lost key status (clicked away)")
         hide(restoringFocus: false)
     }
 
@@ -424,7 +436,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
             return true
         case 49:                                                         // Space
             // Only when the search box is empty. Space is a character first —
-            // stealing it outright would make "pix renan" unsearchable, and a
+            // stealing it outright would make "pix bruno" unsearchable, and a
             // two-word search is exactly what the naming feature is for.
             guard model.search.isEmpty else { break }
             togglePreview()
