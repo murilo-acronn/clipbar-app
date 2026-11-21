@@ -143,13 +143,9 @@ struct CardView: View {
     private var linkPreview: some View {
         if item.linkTitle != nil || item.linkImagePath != nil {
             VStack(alignment: .leading, spacing: 6) {
-                if let path = item.linkImagePath, let image = Thumbnails.image(for: path) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(maxWidth: .infinity, maxHeight: 96)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                if let path = item.linkImagePath {
+                    AsyncThumbnail(key: Thumbnails.blobKey(path), contentMode: .fill, maxHeight: 96,
+                                   load: { await Thumbnails.load(blob: path) }) { EmptyView() }
                 }
                 Text(item.linkTitle ?? item.preview)
                     .font(.system(size: 12, weight: .semibold))
@@ -166,12 +162,10 @@ struct CardView: View {
 
     @ViewBuilder
     private var thumbnail: some View {
-        if let path = item.blobPath, let image = Thumbnails.image(for: path) {
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
+        if let path = item.blobPath {
+            AsyncThumbnail(key: Thumbnails.blobKey(path), load: { await Thumbnails.load(blob: path) }) {
+                Text(item.preview).font(.system(size: 12)).opacity(0.6)
+            }
         } else {
             Text(item.preview).font(.system(size: 12)).opacity(0.6)
         }
@@ -182,13 +176,12 @@ struct CardView: View {
         // A single image file gets the same treatment as pasted image data —
         // otherwise copying a screenshot from Finder shows only its filename,
         // while copying the same screenshot as data shows the picture.
-        if let path = singlePath, let preview = Thumbnails.image(forFile: path) {
+        if let path = singlePath, Thumbnails.isImageFile(path) {
             VStack(alignment: .leading, spacing: 4) {
-                Image(nsImage: preview)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                AsyncThumbnail(key: Thumbnails.fileKey(path), load: { await Thumbnails.load(file: path) }) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                        .resizable().aspectRatio(contentMode: .fit).frame(width: 72, height: 72)
+                }
                 Text(URL(fileURLWithPath: path).lastPathComponent)
                     .font(.system(size: 11)).lineLimit(1).opacity(0.7)
             }

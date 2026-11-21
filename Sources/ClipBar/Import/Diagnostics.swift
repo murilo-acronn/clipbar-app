@@ -112,14 +112,31 @@ enum Diagnostics {
         print("Buscando \(terms) em \(items.count) itens\n")
         var hits = 0
 
-        for item in items {
-            let haystack = BarViewModel.haystack(for: item)
-            guard BarViewModel.matches(terms, haystack) else { continue }
-            let inTitle = terms.allSatisfy { BarViewModel.fold(item.title ?? "").contains($0) }
+        // In the bar's order: best kind of match first, then recency.
+        let ranked = items.map { ($0, BarViewModel.haystack(for: $0)) }
+            .filter { BarViewModel.matches(terms, $0.1) }
+            .enumerated()
+            .sorted { (BarViewModel.rank(terms, $0.element.1), $0.offset)
+                    < (BarViewModel.rank(terms, $1.element.1), $1.offset) }
+            .map(\.element)
+        for (item, haystack) in ranked {
+            // Which field each term hit, by name only — never the text itself.
+            let fields: [(String, String?)] = [
+                ("título", item.title), ("conteúdo", item.preview), ("app", item.sourceName),
+                ("link", (item.linkTitle ?? "") + " " + (item.linkDomain ?? "")),
+                ("texto da imagem", item.imageText),
+            ]
+            let reasons = terms.map { term -> String in
+                if let field = fields.first(where: { BarViewModel.fold($0.1 ?? "").contains(term) }) {
+                    return field.0
+                }
+                let bare = BarViewModel.compact(term)
+                return haystack.compact.contains(bare) ? "só letras/dígitos" : "erro de digitação"
+            }
 
             hits += 1
             let board = boards.first { $0.id == item.pinboardID }?.name ?? "(histórico solto)"
-            print("  ✓ pasta \(board) · casou em \(inTitle ? "TÍTULO" : "conteúdo") · \(item.kind.rawValue)")
+            print("  ✓ pasta \(board) · \(item.kind.rawValue) · casou em \(reasons.joined(separator: ", "))")
         }
 
         if hits == 0 {
@@ -250,6 +267,17 @@ enum Diagnostics {
         for (query, expected) in typos where hits(query, "corpo", title: "PIX Bruno") != expected {
             throw SelfTestFailure.assertion("busca com erro: \(query)")
         }
+
+        // Text read from a screenshot ranks below the same word in contents.
+        func haystack(_ text: String, image: String?) -> BarViewModel.Haystack {
+            BarViewModel.haystack(for: ClipItem(
+                id: nil, kind: .text, title: nil, preview: text, fingerprint: "",
+                blobPath: nil, byteSize: 0, charCount: 0, sourceBundleID: nil, sourceName: nil,
+                createdAt: Date(), lastUsedAt: Date(), pinboardID: nil, imageText: image))
+        }
+        guard BarViewModel.rank(["bruno"], haystack("x", image: "bruno")) >
+              BarViewModel.rank(["bruno"], haystack("conta bruno", image: nil))
+        else { throw SelfTestFailure.assertion("texto de imagem abaixo do conteúdo") }
 
         // On-device OCR reads a rendered word back.
         let canvas = NSImage(size: NSSize(width: 480, height: 120), flipped: false) { rect in

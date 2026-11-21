@@ -106,11 +106,18 @@ final class BarViewModel: ObservableObject {
     struct Haystack {
         /// Name, contents, source app, link title and domain.
         let text: String
-        /// The same with only letters and digits left, so "11987654321" finds
-        /// "(11) 98765-4321" and "12345678900" finds a CPF typed with dots.
+        /// Text read out of an image. Kept apart from `text` because it is the
+        /// noisiest field: a name that appears in every screenshot of a
+        /// desktop must not push real hits off screen.
+        let imageText: String
+        /// Text and image text with only letters and digits left, so
+        /// "11987654321" finds "(11) 98765-4321" and a bare CPF finds one
+        /// typed with dots.
         let compact: String
         /// Only the name given with ⌘R; a hit here ranks first.
         let customTitle: String
+        /// The item's title, custom or derived, plus a link's page title.
+        let titles: String
         /// Words of the title, for the typo-tolerant pass. Titles only: they
         /// are short, and they are what gets typed from memory.
         let titleWords: [String]
@@ -128,11 +135,13 @@ final class BarViewModel: ObservableObject {
     /// its contents, where it came from, and a link's own title and domain.
     static func haystack(for item: ClipItem) -> Haystack {
         let text = fold([item.title ?? "", item.preview, item.sourceName ?? "",
-                         item.linkTitle ?? "", item.linkDomain ?? "",
-                         item.imageText ?? ""].joined(separator: " "))
+                         item.linkTitle ?? "", item.linkDomain ?? ""].joined(separator: " "))
+        let imageText = fold(item.imageText ?? "")
         let title = fold(item.title ?? "")
-        return Haystack(text: text, compact: compact(text),
+        return Haystack(text: text, imageText: imageText,
+                        compact: compact(text + " " + imageText),
                         customTitle: item.titleIsCustom ? title : "",
+                        titles: title + " " + fold(item.linkTitle ?? ""),
                         titleWords: title.split { !$0.isLetter && !$0.isNumber }.map(String.init))
     }
 
@@ -150,7 +159,7 @@ final class BarViewModel: ObservableObject {
     /// of the title (two typos from seven letters): "burno" finds "Bruno".
     static func matches(_ terms: [String], _ haystack: Haystack) -> Bool {
         terms.allSatisfy { term in
-            if haystack.text.contains(term) { return true }
+            if haystack.text.contains(term) || haystack.imageText.contains(term) { return true }
             let bare = compact(term)
             if !bare.isEmpty && haystack.compact.contains(bare) { return true }
             guard bare.count >= 4 else { return false }
@@ -164,7 +173,16 @@ final class BarViewModel: ObservableObject {
         }
     }
 
-    /// Levenshtein, giving up as soon as the distance exceeds `limit`.
+    /// Lower is better. Every hit matches; this only orders them, so what the
+    /// user typed as a *name* is never buried under incidental mentions.
+    static func rank(_ terms: [String], _ haystack: Haystack) -> Int {
+        if terms.allSatisfy(haystack.customTitle.contains) { return 0 }  // name given with ⌘R
+        if terms.allSatisfy(haystack.titles.contains) { return 1 }       // first line, page title
+        if terms.allSatisfy(haystack.text.contains) { return 2 }         // contents
+        return 3                                                          // image text, digits, typos
+    }
+
+    /// Edit distance (Levenshtein plus adjacent swaps).
     /// Swapped neighbours ("burno" for "bruno") count as one edit, not two:
     /// that is the most common typo there is. Titles are a few words long, so
     /// the full table is cheap; only a hopeless length gap exits early.
@@ -204,6 +222,11 @@ final class BarViewModel: ObservableObject {
         // Indices describe the old `visible` array. Keeping them while a search
         // replaces that array could make a later delete act on different items.
         multiSelection = []
+        // A LazyHStack whose rows change under a still scroll offset does not
+        // lay out the new cards until something scrolls: typing left the old
+        // results on screen until the bar was dragged. A new scroll view per
+        // result set is laid out from scratch and starts at the first hit.
+        revision &+= 1
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty || !kindFilter.isEmpty else {
             visible = loaded
@@ -228,12 +251,13 @@ final class BarViewModel: ObservableObject {
             guard kindFilter.isEmpty || kindFilter.contains(entry.item.kind) else { return false }
             return Self.matches(terms, entry.haystack)
         }
-        // Items whose own name matches come first, each group keeping recency
-        // order. Names are what the user searches by; without this a short
-        // query buried the named item under dozens of content hits.
-        let named = hits.filter { entry in terms.allSatisfy { entry.haystack.customTitle.contains($0) } }
-        let rest = hits.filter { entry in !terms.allSatisfy { entry.haystack.customTitle.contains($0) } }
-        visible = (named + rest).map(\.item)
+        // Best kind of match first, each group keeping recency order. Measured
+        // on 21/11: a first name hit 79 items, 43 of them screenshots matching
+        // only by text read out of the image, and they crowded the front.
+        visible = hits.enumerated()
+            .map { (rank: Self.rank(terms, $0.element.haystack), order: $0.offset, item: $0.element.item) }
+            .sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }
+            .map(\.item)
         selection = min(selection, max(visible.count - 1, 0))
     }
 
