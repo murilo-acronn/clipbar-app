@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var welcomeController: WelcomeController?
     private var blobs: BlobStore?
     private var openMenuItem: NSMenuItem?
+    private var imageText: ImageText?
+    private var accessibilityMenuItem: NSMenuItem?
+    private var accessibilityTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpStatusItem()
@@ -44,13 +47,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             let overlay = OverlayController(store: store, blobs: blobs, monitor: monitor)
             self.overlay = overlay
-            monitor.onChange = { [weak overlay] in overlay?.reloadIfVisible() }
+            let imageText = ImageText(store: store, blobs: blobs)
+            imageText.onUpdate = { [weak overlay] in overlay?.reloadIfVisible() }
+            self.imageText = imageText
+            monitor.onChange = { [weak overlay, weak imageText] in
+                overlay?.reloadIfVisible()
+                imageText?.catchUp()
+            }
             registerHotKey()
 
             // Next run loop pass, so the menu bar icon paints first. See
             // OverlayController.warmUp for what this is buying and what it cost
             // not to have it.
             DispatchQueue.main.async { [weak overlay] in overlay?.warmUp() }
+            // Images captured before this existed, plus any a crash left unread.
+            // Delayed so it never competes with the warm-up for the first open.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak imageText] in imageText?.catchUp() }
+
+            refreshAccessibilityWarning()
+            accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+                self?.refreshAccessibilityWarning()
+            }
 
             preferencesController = PreferencesController(actions: PreferencesActions(
                 reregisterHotKey: { [weak self] in self?.registerHotKey() },
@@ -92,6 +109,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         let menu = NSMenu()
+        let warning = menu.addItem(withTitle: "⚠️ Colar automático sem permissão…",
+                                   action: #selector(fixAccessibility), keyEquivalent: "")
+        warning.target = self
+        warning.isHidden = true
+        accessibilityMenuItem = warning
         let open = menu.addItem(withTitle: "Abrir", action: #selector(openBar), keyEquivalent: "")
         open.target = self
         openMenuItem = open
@@ -113,6 +135,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
 
         statusItem = item
+    }
+
+    /// Without Accessibility, ⏎ only copies — and nothing says so until the
+    /// paste fails. The menu bar icon says it instead, as soon as the grant goes.
+    /// Checked from inside the app, which is the one place AXIsProcessTrusted
+    /// answers for ClipBar and not for a terminal (CLAUDE.md, trap 4).
+    private func refreshAccessibilityWarning() {
+        let missing = Preferences.autoPasteEnabled && !Paster.canAutoPaste
+        accessibilityMenuItem?.isHidden = !missing
+        statusItem?.button?.image = NSImage(
+            systemSymbolName: missing ? "exclamationmark.triangle" : "doc.on.clipboard",
+            accessibilityDescription: missing ? "ClipBar — sem permissão de Acessibilidade" : "ClipBar"
+        )
+    }
+
+    @objc private func fixAccessibility() {
+        _ = Paster.requestAccessibility()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     @objc private func openBar() {

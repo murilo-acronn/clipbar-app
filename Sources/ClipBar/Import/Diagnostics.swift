@@ -222,9 +222,9 @@ enum Diagnostics {
     }
 
     private static func checkSearchMatching() throws {
-        func hits(_ query: String, _ text: String) -> Bool {
+        func hits(_ query: String, _ text: String, title: String? = nil) -> Bool {
             let item = ClipItem(
-                id: nil, kind: .text, title: nil, preview: text, fingerprint: "",
+                id: nil, kind: .text, title: title, preview: text, fingerprint: "",
                 blobPath: nil, byteSize: 0, charCount: text.count,
                 sourceBundleID: nil, sourceName: nil,
                 createdAt: Date(), lastUsedAt: Date(), pinboardID: nil
@@ -243,6 +243,26 @@ enum Diagnostics {
         for (query, text, expected) in cases where hits(query, text) != expected {
             throw SelfTestFailure.assertion("busca: \(query)")
         }
+
+        // Typos are forgiven against the title only, and only on longer terms.
+        let typos: [(String, Bool)] = [("burno", true), ("pixx bruno", true),
+                                       ("brun", true), ("buno", true), ("xyzw", false), ("joao", false)]
+        for (query, expected) in typos where hits(query, "corpo", title: "PIX Bruno") != expected {
+            throw SelfTestFailure.assertion("busca com erro: \(query)")
+        }
+
+        // On-device OCR reads a rendered word back.
+        let canvas = NSImage(size: NSSize(width: 480, height: 120), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            ("Boleto Condominio" as NSString).draw(at: NSPoint(x: 20, y: 40), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 36), .foregroundColor: NSColor.black,
+            ])
+            return true
+        }
+        guard let tiff = canvas.tiffRepresentation,
+              BarViewModel.fold(ImageText.recognize(tiff)).contains("condominio")
+        else { throw SelfTestFailure.assertion("OCR de imagem") }
     }
 
     /// Retention must count from the last time an item was used or taken out of

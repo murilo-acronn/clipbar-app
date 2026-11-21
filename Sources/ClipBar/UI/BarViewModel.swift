@@ -111,6 +111,9 @@ final class BarViewModel: ObservableObject {
         let compact: String
         /// Only the name given with ⌘R; a hit here ranks first.
         let customTitle: String
+        /// Words of the title, for the typo-tolerant pass. Titles only: they
+        /// are short, and they are what gets typed from memory.
+        let titleWords: [String]
     }
 
     static func fold(_ text: String) -> String {
@@ -125,9 +128,12 @@ final class BarViewModel: ObservableObject {
     /// its contents, where it came from, and a link's own title and domain.
     static func haystack(for item: ClipItem) -> Haystack {
         let text = fold([item.title ?? "", item.preview, item.sourceName ?? "",
-                         item.linkTitle ?? "", item.linkDomain ?? ""].joined(separator: " "))
+                         item.linkTitle ?? "", item.linkDomain ?? "",
+                         item.imageText ?? ""].joined(separator: " "))
+        let title = fold(item.title ?? "")
         return Haystack(text: text, compact: compact(text),
-                        customTitle: item.titleIsCustom ? fold(item.title ?? "") : "")
+                        customTitle: item.titleIsCustom ? title : "",
+                        titleWords: title.split { !$0.isLetter && !$0.isNumber }.map(String.init))
     }
 
     /// Any whitespace separates terms — a pasted query can carry tabs or
@@ -140,12 +146,45 @@ final class BarViewModel: ObservableObject {
     /// second try with punctuation stripped from both sides: numbers are
     /// written with dots, dashes and parentheses in one place and bare in the
     /// other, and a stray dead-key accent ("´a") is not a letter either.
+    /// Last, a term of four letters or more may be one typo away from a word
+    /// of the title (two typos from seven letters): "burno" finds "Bruno".
     static func matches(_ terms: [String], _ haystack: Haystack) -> Bool {
         terms.allSatisfy { term in
             if haystack.text.contains(term) { return true }
             let bare = compact(term)
-            return !bare.isEmpty && haystack.compact.contains(bare)
+            if !bare.isEmpty && haystack.compact.contains(bare) { return true }
+            guard bare.count >= 4 else { return false }
+            let budget = bare.count >= 7 ? 2 : 1
+            // Against the whole word and against its start, so a misspelled
+            // word that is still being typed matches too.
+            return haystack.titleWords.contains { word in
+                editDistance(bare, word, limit: budget) <= budget
+                    || editDistance(bare, String(word.prefix(bare.count)), limit: budget) <= budget
+            }
         }
+    }
+
+    /// Levenshtein, giving up as soon as the distance exceeds `limit`.
+    /// Swapped neighbours ("burno" for "bruno") count as one edit, not two:
+    /// that is the most common typo there is. Titles are a few words long, so
+    /// the full table is cheap; only a hopeless length gap exits early.
+    static func editDistance(_ a: String, _ b: String, limit: Int) -> Int {
+        let a = Array(a), b = Array(b)
+        guard abs(a.count - b.count) <= limit else { return limit + 1 }
+        guard !a.isEmpty, !b.isEmpty else { return max(a.count, b.count) }
+        var d = [[Int]](repeating: [Int](repeating: 0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { d[i][0] = i }
+        for j in 0...b.count { d[0][j] = j }
+        for i in 1...a.count {
+            for j in 1...b.count {
+                d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1,
+                              d[i - 1][j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
+                    d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+                }
+            }
+        }
+        return d[a.count][b.count]
     }
 
     /// True while a search is showing results from outside the open pinboard.

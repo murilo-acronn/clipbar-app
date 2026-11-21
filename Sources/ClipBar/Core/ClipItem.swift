@@ -29,6 +29,9 @@ struct ClipItem: Identifiable {
     var linkTitle: String? = nil
     var linkImagePath: String? = nil
     var linkDomain: String? = nil
+    /// Text recognised in an image, so a screenshot can be found by what it
+    /// shows. Search only; never displayed or logged.
+    var imageText: String? = nil
 }
 
 extension ClipKind {

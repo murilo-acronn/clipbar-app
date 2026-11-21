@@ -108,6 +108,11 @@ final class Store {
         if try !columnExists("link_domain", in: "items") {
             try exec("ALTER TABLE items ADD COLUMN link_domain BLOB")
         }
+        // Text read out of an image, sealed like everything else. NULL means
+        // "not read yet"; a sealed empty string means "read, nothing there".
+        if try !columnExists("image_text", in: "items") {
+            try exec("ALTER TABLE items ADD COLUMN image_text BLOB")
+        }
 
         // Same content copied twice lands on the same row, per pinboard.
         try exec("""
@@ -309,7 +314,7 @@ final class Store {
         return try query("""
             SELECT id, kind, title, preview, fingerprint, blob_path, byte_size, char_count,
                    source_bundle_id, source_name, created_at, last_used_at, pinboard_id,
-                   title_is_custom, link_title, link_image_path, link_domain
+                   title_is_custom, link_title, link_image_path, link_domain, image_text
             FROM items WHERE \(filter)
             ORDER BY MAX(created_at, IFNULL(last_used_at, created_at)) DESC
             """, bind: { stmt in
@@ -340,10 +345,31 @@ final class Store {
         try query("""
             SELECT id, kind, title, preview, fingerprint, blob_path, byte_size, char_count,
                    source_bundle_id, source_name, created_at, last_used_at, pinboard_id,
-                   title_is_custom, link_title, link_image_path, link_domain
+                   title_is_custom, link_title, link_image_path, link_domain, image_text
             FROM items
             ORDER BY MAX(created_at, IFNULL(last_used_at, created_at)) DESC
             """, bind: { _ in })
+    }
+
+    /// Images whose text has not been read yet, oldest work first.
+    func imagesNeedingText(limit: Int) throws -> [(id: Int64, blobPath: String)] {
+        var result: [(Int64, String)] = []
+        try step("""
+            SELECT id, blob_path FROM items
+            WHERE kind = 'image' AND blob_path IS NOT NULL AND image_text IS NULL
+            LIMIT ?
+            """, bind: { sqlite3_bind_int64($0, 1, Int64(limit)) }) { stmt in
+            if let path = Self.text(stmt, 1) { result.append((sqlite3_column_int64(stmt, 0), path)) }
+        }
+        return result
+    }
+
+    func setImageText(id: Int64, text: String) throws {
+        let sealed = try Crypto.seal(text)
+        try exec("UPDATE items SET image_text = ? WHERE id = ?") { stmt in
+            Self.bind(stmt, 1, blob: sealed)
+            sqlite3_bind_int64(stmt, 2, id)
+        }
     }
 
     /// Marks an item as just used, which is what floats it to the top of the
@@ -662,7 +688,8 @@ final class Store {
                 titleIsCustom: sqlite3_column_int(stmt, 13) != 0,
                 linkTitle: try? Self.sealedString(stmt, 14),
                 linkImagePath: Self.text(stmt, 15),
-                linkDomain: try? Self.sealedString(stmt, 16)
+                linkDomain: try? Self.sealedString(stmt, 16),
+                imageText: try? Self.sealedString(stmt, 17)
             ))
         }
         return result

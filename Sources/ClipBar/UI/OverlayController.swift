@@ -270,7 +270,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         alert.informativeText = [
             "O item já está na sua área de transferência — pode apertar ⌘V agora.",
             "Para o ClipBar colar sozinho ao apertar ⏎, autorize-o em Ajustes do Sistema › Privacidade e Segurança › Acessibilidade.",
-            "Enquanto estivermos desenvolvendo, o macOS revoga essa permissão a cada recompilação, porque ela é vinculada à assinatura do app. Se o colar automático parar de funcionar, é isso — basta reautorizar.",
+            "Se os Ajustes já mostram o ClipBar ligado e mesmo assim não cola, remova a entrada com − e adicione /Applications/ClipBar.app de novo: a entrada antiga pode ser de outra versão do app.",
         ].joined(separator: "\n\n")
         alert.addButton(withTitle: "Abrir Ajustes")
         alert.addButton(withTitle: "Agora não")

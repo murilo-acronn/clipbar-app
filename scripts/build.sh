@@ -7,7 +7,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 APP_NAME="ClipBar"
-CONFIG="${CONFIG:-debug}"
+# Release by default: this is the binary that ends up in /Applications, and a
+# debug build runs the per-keystroke search over the whole history unoptimised.
+# CONFIG=debug ./scripts/build.sh for a quicker compile while iterating.
+CONFIG="${CONFIG:-release}"
 APP="$ROOT/build/$APP_NAME.app"
 
 # -j 3: this is a 16GB machine and SwiftPM would otherwise fan out to all
