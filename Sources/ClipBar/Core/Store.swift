@@ -722,6 +722,17 @@ final class Store {
         }
     }
 
+    /// Moves whenever the data may have changed: every write on this connection
+    /// (`total_changes`) plus any commit from another one (`data_version`, so a
+    /// `--verify` or an import run alongside the app counts too). Both only ever
+    /// grow, so their sum does as well. Reading the whole store is ~265 ms of
+    /// decryption; this is how the bar knows it can skip that.
+    var version: Int64 {
+        var external: Int64 = 0
+        try? step("PRAGMA data_version") { external = sqlite3_column_int64($0, 0) }
+        return sqlite3_total_changes64(db) + external
+    }
+
     private var lastError: String {
         String(cString: sqlite3_errmsg(db))
     }

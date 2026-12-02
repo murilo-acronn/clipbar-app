@@ -23,6 +23,10 @@ struct BarView: View {
     @State private var lastTapIndex: Int?
     @State private var lastTapTime: Date = .distantPast
 
+    /// One highlight shared by every tab, so switching slides it across
+    /// instead of blinking it off one tab and on at the next.
+    @Namespace private var tabHighlight
+
 
     var body: some View {
         ZStack {
@@ -65,6 +69,7 @@ struct BarView: View {
         HStack(spacing: 8) {
             searchField
 
+            ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     tab(title: "Área de transferência", color: nil, id: nil)
@@ -80,6 +85,11 @@ struct BarView: View {
                     .buttonStyle(.plain)
                     .help("Nova pasta (⌘N)")
                 }
+            }
+            // Tab walks past the pinboards that don't fit; keep the open one in view.
+            .onChange(of: model.activePinboardID) { _, new in
+                withAnimation(.smooth(duration: 0.22)) { proxy.scrollTo(new ?? -1) }
+            }
             }
 
             Button { onPreferences() } label: {
@@ -108,10 +118,16 @@ struct BarView: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
-            .background(isActive ? Color.white.opacity(0.14) : .clear, in: Capsule())
+            .background {
+                if isActive {
+                    Capsule().fill(Color.white.opacity(0.14))
+                        .matchedGeometryEffect(id: "active", in: tabHighlight)
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .id(id ?? -1)
         .contextMenu {
             if let id {
                 Button("Renomear pasta…") { model.beginRenamePinboard(id: id) }
@@ -287,6 +303,9 @@ struct BarView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
+                // A ZStack so the outgoing list and the incoming one overlap
+                // while they cross-fade on a tab switch, instead of stacking.
+                ZStack {
                 ScrollView(.horizontal, showsIndicators: false) {
                     // Lazy, and that is not a detail: a plain HStack builds every
                     // card in the list, and building a card decodes its thumbnail.
@@ -341,8 +360,15 @@ struct BarView: View {
                 // up completely blank. Nothing here is a command, so nothing
                 // here can wedge.
                 .id(model.revision)
+                .transition(.opacity)
+                }
+                // A spring, because a held arrow key retargets it many times a
+                // second: an ease-out restarted from zero on every repeat, which
+                // is what made the row lurch; a spring keeps its velocity.
                 .onChange(of: model.selection) { _, new in
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(new, anchor: .center) }
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+                        proxy.scrollTo(new, anchor: .center)
+                    }
                 }
             }
             .frame(maxHeight: .infinity)

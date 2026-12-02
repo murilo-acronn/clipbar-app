@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SwiftUI
 
 /// State behind the bar: which pinboard is open, what's showing, what's
 /// selected, and which transient editor (if any) currently owns the keyboard.
@@ -90,15 +91,25 @@ final class BarViewModel: ObservableObject {
 
     func reload() {
         revision &+= 1
-        pinboards = (try? store.pinboards()) ?? []
-        everything = ((try? store.allItems()) ?? []).map { ($0, Self.haystack(for: $0)) }
-        // The clipboard view is `everything` in the same order; decrypting the
-        // whole store a second time to get it would double the cost of a reload.
-        loaded = activePinboardID == nil
-            ? everything.map(\.item)
-            : (try? store.items(pinboardID: activePinboardID)) ?? []
+        // Opening the bar and switching tabs both land here, and most of the
+        // time nothing was written in between. Re-decrypting the store anyway
+        // was what made every open and every Tab cost a quarter of a second.
+        let version = store.version
+        if version != loadedVersion {
+            let start = Date()
+            loadedVersion = version
+            pinboards = (try? store.pinboards()) ?? []
+            everything = ((try? store.allItems()) ?? []).map { ($0, Self.haystack(for: $0)) }
+            Log.overlay.notice("store read — \(self.everything.count, privacy: .public) items, \(Int(Date().timeIntervalSince(start) * 1000), privacy: .public) ms")
+        }
+        // A pinboard is `everything` filtered: same rows, same order as
+        // `Store.items(pinboardID:)`, without decrypting them a second time.
+        let items = everything.map(\.item)
+        loaded = activePinboardID == nil ? items : items.filter { $0.pinboardID == activePinboardID }
         refilter()
     }
+
+    private var loadedVersion: Int64 = -1
 
     // MARK: - Search matching
 
@@ -133,11 +144,20 @@ final class BarViewModel: ObservableObject {
 
     /// Everything a search is allowed to match: the name the user gave the item,
     /// its contents, where it came from, and a link's own title and domain.
+    ///
+    /// Only the head of the text is searchable. The haystack is rebuilt on every
+    /// open, and on 02/12 four copies of 1.5 to 14 MB — each a single line, so
+    /// the derived title was the whole thing too — made every open take five
+    /// seconds of folding and splitting. Nobody searches for a word fifty
+    /// thousand characters into a paste.
+    static let searchableLength = 50_000
+
     static func haystack(for item: ClipItem) -> Haystack {
-        let text = fold([item.title ?? "", item.preview, item.sourceName ?? "",
+        let rawTitle = String((item.title ?? "").prefix(500))
+        let text = fold([rawTitle, String(item.preview.prefix(searchableLength)), item.sourceName ?? "",
                          item.linkTitle ?? "", item.linkDomain ?? ""].joined(separator: " "))
         let imageText = fold(item.imageText ?? "")
-        let title = fold(item.title ?? "")
+        let title = fold(rawTitle)
         return Haystack(text: text, imageText: imageText,
                         compact: compact(text + " " + imageText),
                         customTitle: item.titleIsCustom ? title : "",
@@ -324,10 +344,14 @@ final class BarViewModel: ObservableObject {
     }
 
     func open(pinboardID: Int64?) {
-        activePinboardID = pinboardID
-        selection = 0
-        search = ""
-        reload()
+        // Animated here, not in the view: Tab, the arrows, a click and a new
+        // pinboard all come through this one door.
+        withAnimation(.smooth(duration: 0.22)) {
+            activePinboardID = pinboardID
+            selection = 0
+            search = ""
+            reload()
+        }
     }
 
     func clearSearch() { search = "" }

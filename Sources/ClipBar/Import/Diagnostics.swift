@@ -208,9 +208,15 @@ enum Diagnostics {
 
         let first = try store.upsert(textItem("first", pinboardID: boardB)).id
         let second = try store.upsert(textItem("second", pinboardID: boardB)).id
+        // The bar skips re-reading the store on this number: a read must not
+        // move it, and a write must, or a used item would never float up.
+        let versionBefore = store.version
+        _ = try store.allItems()
+        guard store.version == versionBefore else { throw SelfTestFailure.assertion("versão muda sem escrita") }
         // Inside a pinboard the last one used comes first.
         Thread.sleep(forTimeInterval: 0.01)
         try store.touch(id: first)
+        guard store.version != versionBefore else { throw SelfTestFailure.assertion("versão parada após escrita") }
         let ordered = try store.items(pinboardID: boardB).filter { $0.id == first || $0.id == second }
         guard ordered.map(\.id) == [first, second] else {
             throw SelfTestFailure.assertion("ordenação por último uso")

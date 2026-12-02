@@ -48,10 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let overlay = OverlayController(store: store, blobs: blobs, monitor: monitor)
             self.overlay = overlay
             let imageText = ImageText(store: store, blobs: blobs)
-            imageText.onUpdate = { [weak overlay] in overlay?.reloadIfVisible() }
+            imageText.onUpdate = { [weak overlay] in overlay?.storeDidChange() }
             self.imageText = imageText
             monitor.onChange = { [weak overlay, weak imageText] in
-                overlay?.reloadIfVisible()
+                overlay?.storeDidChange()
                 imageText?.catchUp()
             }
             registerHotKey()
@@ -84,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     for orphan in (try? store.clearLooseHistory()) ?? [] {
                         self.blobs?.delete(orphan)
                     }
-                    self.overlay?.reloadIfVisible()
+                    self.overlay?.storeDidChange()
                 }
             ))
             overlay.onOpenPreferences = { [weak self] in self?.preferencesController?.show() }
@@ -180,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if freed > 0 { Log.store.notice("swept \(freed, privacy: .public) unreferenced blobs") }
         }
 
-        overlay?.reloadIfVisible()
+        overlay?.storeDidChange()
     }
 
     @objc private func openPreferences() {

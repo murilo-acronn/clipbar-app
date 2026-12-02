@@ -59,7 +59,14 @@ struct CardView: View {
                 .strokeBorder(isSelected ? Color.accentColor : Color.white.opacity(0.12),
                               lineWidth: isSelected ? 3 : 1)
         )
+        // A small lift, sized to the row's 2–3 pt of padding so it never clips.
+        .scaleEffect(isSelected ? 1.015 : 1)
+        .animation(.snappy(duration: 0.18), value: isSelected)
     }
+
+    /// A card shows nine lines at most, but `Text` still lays out every
+    /// character it is given — a 14 MB copy froze the bar on draw and on click.
+    private var shownText: String { String(item.preview.prefix(2_000)) }
 
     /// The derived title is the first line of whatever was copied, which made
     /// every header a truncated echo of the body. Show the type instead, and give
@@ -124,10 +131,10 @@ struct CardView: View {
             case .link:
                 linkPreview
             case .code:
-                Text(item.preview)
+                Text(shownText)
                     .font(.system(size: 11, design: .monospaced))
             default:
-                Text(item.preview)
+                Text(shownText)
                     .font(.system(size: 12))
             }
         }
@@ -156,7 +163,7 @@ struct CardView: View {
                     .lineLimit(1)
             }
         } else {
-            Text(item.preview).font(.system(size: 12))
+            Text(shownText).font(.system(size: 12))
         }
     }
 
@@ -164,10 +171,10 @@ struct CardView: View {
     private var thumbnail: some View {
         if let path = item.blobPath {
             AsyncThumbnail(key: Thumbnails.blobKey(path), load: { await Thumbnails.load(blob: path) }) {
-                Text(item.preview).font(.system(size: 12)).opacity(0.6)
+                Text(shownText).font(.system(size: 12)).opacity(0.6)
             }
         } else {
-            Text(item.preview).font(.system(size: 12)).opacity(0.6)
+            Text(shownText).font(.system(size: 12)).opacity(0.6)
         }
     }
 
@@ -250,7 +257,7 @@ struct CardView: View {
                         .background(.ultraThinMaterial, in: Capsule())
                 )
         } else {
-            Text(item.preview).font(.system(size: 12))
+            Text(shownText).font(.system(size: 12))
         }
     }
 

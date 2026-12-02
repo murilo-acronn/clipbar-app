@@ -67,10 +67,22 @@ final class OverlayController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    func reloadIfVisible() {
-        guard isVisible else { return }
-        model.reload()
+    /// Visible: reload now. Hidden: reload a beat later, off screen, so the next
+    /// ⌘⌥V finds the list already decrypted and built instead of paying for it
+    /// under the shortcut. Coalesced, so a burst of image-text updates is one
+    /// read, not twenty.
+    func storeDidChange() {
+        if isVisible { model.reload(); return }
+        pendingReload?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isVisible else { return }
+            self.model.reload()
+        }
+        pendingReload = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
+
+    private var pendingReload: DispatchWorkItem?
 
     /// Pays the first-open costs now, at launch, instead of under the shortcut.
     ///
@@ -234,6 +246,9 @@ final class OverlayController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
         previousApp?.activate()
 
+        // Using it floated it to the top; rebuild now, while nobody is looking.
+        storeDidChange()
+
         guard Preferences.autoPasteEnabled else { return }
 
         if !canAutoPaste {
@@ -261,6 +276,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         model.recordUse(item)
         Feedback.captured()
         hide()
+        storeDidChange()
     }
 
     private func explainAccessibility() {
